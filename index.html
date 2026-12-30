@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>看见巨变，理解不变，发展自身｜张鸣教授 2026-2027 跨年分享会深度学习复盘</title>
+  <meta name="description" content="22个顶尖模型Agent联合深度拆解张鸣教授2小时28分跨年分享会：系统动力学、中国经济两套系统、AI生态分叉、三种生产函数、杠铃策略与7大实战答疑，含可交互模拟器与自测考场。" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="brandHome" title="回到顶部">
+        <span class="brand-mark">ZM</span>
+        <div class="brand-text">
+          <span class="brand-title">看见巨变 · 理解不变 · 发展自身</span>
+          <span class="brand-sub">张鸣教授跨年分享会 · 22-Agent 联合深度学习复盘</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-ghost" id="openTranscriptBtn" title="搜索或查看完整 3.7 万字逐字稿 (快捷键 /)">
+          <span>📜 逐字稿溯源</span>
+          <kbd>/</kbd>
+        </button>
+        <button class="btn btn-ghost" id="themeToggleBtn" title="切换浅色/深色模式">🌙 深色</button>
+      </div>
+    </div>
+    <nav class="nav-tabs" id="navTabs" aria-label="主导航">
+      <button class="nav-tab active" data-tab="overview">⚡ 15分钟总览</button>
+      <button class="nav-tab" data-tab="sections">📚 20-Agent 深拆</button>
+      <button class="nav-tab" data-tab="lab">🧪 交互实验室</button>
+      <button class="nav-tab" data-tab="cases">🎯 7大答疑诊断</button>
+      <button class="nav-tab" data-tab="insights">💎 反共识 &amp; 金句</button>
+      <button class="nav-tab" data-tab="playbook">🗺️ 行动清单</button>
+      <button class="nav-tab" data-tab="quiz">📝 实战自测</button>
+      <button class="nav-tab" data-tab="models">🤖 三大模型深评 &amp; 词典</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- Hero Banner -->
+    <section class="hero" id="heroBanner">
+      <div class="hero-eyebrow">
+        <span class="pill pill-accent">2026-12-30 跨年分享会完整复盘</span>
+        <span class="pill">时长 02:28:33</span>
+        <span class="pill">36,993 字逐字稿 · 191 段时间戳</span>
+      </div>
+      <h1 class="hero-title">看见巨变，理解不变，发展自身</h1>
+      <p class="hero-lead">
+        专为<strong>没来得及参加直播的小伙伴</strong>打造的交互式深度学习与实战复盘站。
+        由 <strong>20 路专项研究 Agent（Gemini Neon）</strong> + <strong>Claude Opus 5.5（High）</strong> + <strong>Codex GPT-6.3-Astra（High）</strong> 跨三大顶尖模型联合拆解与交叉纠偏。
+      </p>
+      <div class="hero-stats" id="heroStats">
+        <div class="stat-card">
+          <div class="stat-val">22</div>
+          <div class="stat-label">顶尖模型研究 Agent</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">13</div>
+          <div class="stat-label">全时段深度拆解章节</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">2</div>
+          <div class="stat-label">交互式系统模拟器</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">15</div>
+          <div class="stat-label">情景选择 &amp; 决策考题</div>
+        </div>
+      </div>
+      <div class="hero-cta-row">
+        <button class="btn btn-primary" data-jump="lab">🧪 立即体验：杠铃诊断仪 &amp; 飞轮模拟器</button>
+        <button class="btn btn-secondary" data-jump="playbook">🗺️ 按我的角色领取 30/90 天行动清单</button>
+        <a class="btn btn-ghost" href="https://www.qianwen.com/efficiency/doc/transcripts/p7g395gjeb6dqz65?source=2" target="_blank" rel="noopener">🔗 原始千问会议链接</a>
+      </div>
+    </section>
+
+    <!-- Loading Indicator -->
+    <div id="loadingState" class="loading-box">
+      <div class="spinner"></div>
+      <p>正在加载 22 个 Agent 的 556KB 深度研究数据集…</p>
+    </div>
+
+    <!-- Tab Panels -->
+    <section id="tab-overview" class="tab-panel active"></section>
+    <section id="tab-sections" class="tab-panel"></section>
+    <section id="tab-lab" class="tab-panel"></section>
+    <section id="tab-cases" class="tab-panel"></section>
+    <section id="tab-insights" class="tab-panel"></section>
+    <section id="tab-playbook" class="tab-panel"></section>
+    <section id="tab-quiz" class="tab-panel"></section>
+    <section id="tab-models" class="tab-panel"></section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <p>
+        <strong>张鸣教授 2026-2027 跨年分享会深度学习复盘站</strong> ·
+        基于 2026-12-30 原始逐字稿（191 段）由 20× Gemini Neon + Claude Opus 5.5 + Codex GPT-6.3-Astra 联合生成与交叉审校。
+      </p>
+      <p class="footer-note">
+        所有原文引用均支持点击时间戳溯源核对；跨模型批判与交互模拟器参数为教学与辅助决策设计，请结合自身真实约束独立判断。
+      </p>
+    </div>
+  </footer>
+
+  <!-- Transcript Modal Drawer -->
+  <div class="modal-backdrop" id="transcriptModal" aria-hidden="true">
+    <div class="modal-drawer" role="dialog" aria-label="逐字稿原文溯源">
+      <div class="modal-header">
+        <div>
+          <h3>📜 会议逐字稿原文溯源（全长 02:28:33 · 191 段）</h3>
+          <p class="muted" id="transcriptMeta">输入关键词全文检索，或点击文中任意时间戳精准定位</p>
+        </div>
+        <button class="btn btn-ghost" id="closeTranscriptBtn">✕ 关闭</button>
+      </div>
+      <div class="modal-search-bar">
+        <input type="text" id="transcriptSearchInput" placeholder="搜索原文关键词，例如：杠铃、新质、飞轮、斯多葛、宁德时代、FDE…" />
+        <span class="search-count" id="transcriptSearchCount"></span>
+      </div>
+      <div class="modal-body" id="transcriptList"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
