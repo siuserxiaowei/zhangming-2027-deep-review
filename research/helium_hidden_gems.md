@@ -1,7 +1,7 @@
 # 遗珠、谱系与原声现场｜《看见巨变，理解不变，发展自身》细读考据稿
 
 **角色**：Gemini Helium (XHigh) · 7-Model Frontier Council 逐字稿细读与现场还原官  
-**场次**：张鸣教授跨年分享会 · 2026-12-30 晚（实测逐字稿跨度 `00:00`–`02:27:51`，共 `191` 个时间段、`36,993` 字符）  
+**场次**：张斌教授跨年分享会 · 2026-12-30 晚（实测逐字稿跨度 `00:00`–`02:27:51`，共 `191` 个时间段、`36,993` 字符）  
 **分工定位**：[claude_opus_review.md](file:///Users/xiaowei/orca/workspaces/orca-video-deep-breakdown-repo/codex-beginner-research/zhangming-2027-review/research/claude_opus_review.md) 负责系统闭环与战略批判，[codex_astra_review.md](file:///Users/xiaowei/orca/workspaces/orca-video-deep-breakdown-repo/codex-beginner-research/zhangming-2027-review/research/codex_astra_review.md) 负责七大案例矩阵与交互模拟器。本稿不重复框架综述，专门做三件主流摘要最容易丢掉的事：**① 打捞 12 处被“削峰”的隐性金矿；② 绘出全场人物、机构与思想谱系；③ 还原一场没有画面却极具体温的原声现场。**
 
 > [!NOTE]

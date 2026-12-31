@@ -819,7 +819,7 @@
               <span>[${esc(q.theme)}] ${renderInlineMarkdown(q.deep_meaning)}</span>
               <span style="display:flex;gap:6px;align-items:center;flex:none;">
                 ${tsBtn(q.timestamp)}
-                <button class="chip" data-copy-quote="${esc(q.quote + ' —— 张鸣教授 [' + q.timestamp + ']')}">复制</button>
+                <button class="chip" data-copy-quote="${esc(q.quote + ' —— 张斌教授 [' + q.timestamp + ']')}">复制</button>
               </span>
             </footer>
           </blockquote>
@@ -1276,7 +1276,7 @@
     $('#exportPlaybookBtn').onclick = () => {
       const md = [
         `# 2027 个人复盘行动清单｜${p.name}`,
-        `> 来源：张鸣教授《看见巨变，理解不变，发展自身》跨年分享会深度复盘\n`,
+        `> 来源：张斌教授《看见巨变，理解不变，发展自身》跨年分享会深度复盘\n`,
         `## 杠铃配置\n- 守底盘：${p.barbell_base}\n- 探索仓：${p.barbell_explore}`,
         `\n## 30 天行动\n` + allItems.filter(x => x.group === '30').map(it => `- [${checklistState[it.key] ? 'x' : ' '}] ${it.text}`).join('\n'),
         `\n## 90 天行动\n` + allItems.filter(x => x.group === '90').map(it => `- [${checklistState[it.key] ? 'x' : ' '}] ${it.text}`).join('\n'),
