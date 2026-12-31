@@ -129,12 +129,36 @@
     </svg>`;
   }
 
-  /* ========= Lightweight Markdown Renderer ========= */
+  /* ========= Lightweight Markdown Renderer (merged blockquotes + Mermaid diagrams) ========= */
   function renderMarkdown(md) {
     if (!md) return '';
     const lines = md.replace(/\r\n/g, '\n').split('\n');
-    let out = [], inCode = false, codeBuf = [], inTable = false, tableRows = [], inList = null;
+    let out = [], inCode = false, codeLang = '', codeBuf = [], inTable = false, tableRows = [], inList = null, bqBuf = [];
     const flushList = () => { if (inList) { out.push(inList === 'ol' ? '</ol>' : '</ul>'); inList = null; } };
+    const flushBq = () => {
+      if (!bqBuf.length) return;
+      let alertLabel = '';
+      let alertCls = '';
+      const cleaned = [];
+      for (const raw of bqBuf) {
+        const am = raw.match(/^\[!(NOTE|IMPORTANT|TIP|WARNING|CAUTION)\]\s*(.*)$/i);
+        if (am) {
+          const map = { NOTE: ['提示', ''], IMPORTANT: ['重点', 'warn'], TIP: ['建议', ''], WARNING: ['注意', 'warn'], CAUTION: ['警示', 'danger'] };
+          const [lbl, cls] = map[am[1].toUpperCase()] || ['提示', ''];
+          alertLabel = lbl;
+          alertCls = cls;
+          if (am[2].trim()) cleaned.push(am[2].trim());
+        } else if (raw.trim()) {
+          cleaned.push(raw.trim());
+        }
+      }
+      if (cleaned.length) {
+        const inner = cleaned.map(l => `<p style="margin:4px 0;">${inlineMd(l)}</p>`).join('');
+        const prefix = alertLabel ? `<div style="font-size:12px;font-weight:700;color:var(--cobalt);margin-bottom:4px;letter-spacing:0.04em;">${alertLabel}</div>` : '';
+        out.push(`<blockquote class="${alertCls}">${prefix}${inner}</blockquote>`);
+      }
+      bqBuf = [];
+    };
     const flushTable = () => {
       if (!inTable) return;
       if (tableRows.length >= 2) {
@@ -150,18 +174,32 @@
         .replace(/`([^`]+)`/g, '<code>$1</code>')
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-        .replace(/\[([^\]]+)\]\((?:file:\/\/|\.\.?\/)[^)]+\)/g, '<code>$1</code>')
+        .replace(/\[([^\]]+)\]\((?:file:\/\/|\.\.?\/)[^)]+\)/g, '<strong>$1</strong>')
         .replace(/&lt;br&gt;/gi, '<br/>')
     );
 
     for (const line of lines) {
       if (line.startsWith('```')) {
-        flushList(); flushTable();
-        if (!inCode) { inCode = true; codeBuf = []; }
-        else { out.push(`<pre><code>${esc(codeBuf.join('\n'))}</code></pre>`); inCode = false; }
+        flushList(); flushTable(); flushBq();
+        if (!inCode) { inCode = true; codeLang = line.slice(3).trim().toLowerCase(); codeBuf = []; }
+        else {
+          if (codeLang === 'mermaid') {
+            out.push(`<div class="mermaid-wrap"><div class="mermaid">${esc(codeBuf.join('\n'))}</div></div>`);
+          } else {
+            out.push(`<pre><code>${esc(codeBuf.join('\n'))}</code></pre>`);
+          }
+          inCode = false; codeLang = '';
+        }
         continue;
       }
       if (inCode) { codeBuf.push(line); continue; }
+      if (line.startsWith('>')) {
+        flushList(); flushTable();
+        bqBuf.push(line.replace(/^>\s?/, ''));
+        continue;
+      } else {
+        flushBq();
+      }
       if (line.trim() === '<details>') { flushList(); flushTable(); out.push('<details>'); continue; }
       if (line.trim() === '</details>') { flushList(); flushTable(); out.push('</details>'); continue; }
       const sumM = line.trim().match(/^<summary>(.*)<\/summary>$/);
@@ -172,17 +210,6 @@
       if (/^---+$/.test(line.trim())) { flushList(); out.push('<hr style="border:none;border-top:1px solid var(--line);margin:20px 0;"/>'); continue; }
       const hm = line.match(/^(#{1,4})\s+(.+)$/);
       if (hm) { flushList(); out.push(`<h${hm[1].length}>${inlineMd(hm[2])}</h${hm[1].length}>`); continue; }
-      if (line.startsWith('>')) {
-        flushList();
-        const raw = line.replace(/^>\s?/, '');
-        const am = raw.match(/^\[!(NOTE|IMPORTANT|TIP|WARNING)\]\s*(.*)$/i);
-        if (am) {
-          out.push(`<blockquote><strong>${am[1].toUpperCase()}</strong>${am[2] ? '：' + inlineMd(am[2]) : ''}</blockquote>`);
-        } else {
-          out.push(`<blockquote>${inlineMd(raw)}</blockquote>`);
-        }
-        continue;
-      }
       const ulm = line.match(/^\s*[-*]\s+(.+)$/);
       if (ulm) { if (inList !== 'ul') { flushList(); out.push('<ul>'); inList = 'ul'; } out.push(`<li>${inlineMd(ulm[1])}</li>`); continue; }
       const olm = line.match(/^\s*\d+\.\s+(.+)$/);
@@ -190,8 +217,18 @@
       flushList();
       out.push(`<p>${inlineMd(line)}</p>`);
     }
-    flushList(); flushTable();
+    flushList(); flushTable(); flushBq();
     return out.join('\n');
+  }
+
+  function renderMermaidDiagrams() {
+    if (window.mermaid) {
+      try {
+        const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'neutral';
+        window.mermaid.initialize({ startOnLoad: false, theme, securityLevel: 'loose', fontFamily: 'PingFang SC, Noto Sans SC, sans-serif' });
+        window.mermaid.run({ querySelector: '#view-reader .mermaid, #wbBody .mermaid' });
+      } catch (e) { /* fallback cleanly */ }
+    }
   }
 
   /* ========= Codex Verified Pure-JS Engines ========= */
@@ -542,6 +579,7 @@
       navigator.clipboard?.writeText(b.dataset.copyQuote);
       showToast('已复制金句到剪贴板');
     });
+    renderMermaidDiagrams();
   }
 
   /* ========= View 3: Interactive Workbench ========= */
