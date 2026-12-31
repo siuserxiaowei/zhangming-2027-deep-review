@@ -34,15 +34,313 @@
     return parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0] * 3600 + parts[1] * 60 + parts[2];
   }
 
-  function tsBtn(ts) {
+  function tsBtn(ts, jumpTs = null) {
     if (!ts) return '';
     const clean = String(ts).replace(/[\[\]]/g, '').trim();
-    const first = clean.split(/[-–—~、，,]/)[0].trim();
-    return `<button type="button" class="ts-link" data-ts="${esc(first)}" title="点击溯源逐字稿原文">⏱ ${esc(clean)}</button>`;
+    const m = String(jumpTs || clean).match(/\d{2}:\d{2}(?::\d{2})?/);
+    const first = m ? m[0] : clean;
+    return `<button type="button" class="ts-link" data-ts="${esc(first)}" title="点击溯源逐字稿原文"><span class="ts-icon" aria-hidden="true">⏱</span>${esc(clean)}</button>`;
+  }
+
+  /* ========= Pre-normalization & Timestamp Linkification ========= */
+  function normalizeNewlines(str) {
+    return String(str ?? '')
+      .replace(/\r\n/g, '\n')
+      // Convert escaped literal \n in JSON fields (e.g. A07/A17) while preserving LaTeX commands like \neq
+      .replace(/\\n(?![a-zA-Z])/g, '\n');
+  }
+
+  function normalizeTimestamps(str) {
+    return String(str ?? '')
+      // Separate adjacent backticked timestamps like `[57:30]``[58:48]`
+      .replace(/`(\[?\d{2}:\d{2}(?::\d{2})?\]?)``(\[?\d{2}:\d{2}(?::\d{2})?\]?)`/g, '$1 $2')
+      // Unwrap any backtick span containing strictly timestamp(s) and range/list punctuation
+      .replace(/`(\s*\[?\d{2}:(?:\d{2}(?::\d{2})?|\.\.\.)\]?(?:\s*[-–—~、，,\s]\s*\[?\d{2}:(?:\d{2}(?::\d{2})?|\.\.\.)\]?)*\s*)`/g, (_, inner) => {
+        return inner.trim().replace(/\[?(\d{2}:\d{2}(?::\d{2})?)\]?/g, '[$1]');
+      });
   }
 
   function linkifyTimestamps(html) {
-    return html.replace(/\[(\d{2}:\d{2}(?::\d{2})?)\]/g, (_, ts) => tsBtn(ts));
+    return String(html ?? '')
+      // Two bracketed timestamps forming a range: [01:09:22]-[01:12:37] or [09:19]–[10:35]
+      .replace(/\[(\d{2}:\d{2}(?::\d{2})?)\]\s*[-–—~]\s*\[(\d{2}:\d{2}(?::\d{2})?)\]/g,
+        (_, t1, t2) => tsBtn(`${t1}–${t2}`, t1))
+      // Partial-ellipsis range like [24:...]–[25:19]
+      .replace(/\[(\d{2}:\.\.\.)\]\s*[-–—~]\s*\[(\d{2}:\d{2}(?::\d{2})?)\]/g,
+        (_, t1, t2) => tsBtn(`${t1}–${t2}`, t2))
+      // Single bracketed range like [01:09:22-01:12:37]
+      .replace(/\[(\d{2}:\d{2}(?::\d{2})?)\s*[-–—~]\s*(\d{2}:\d{2}(?::\d{2})?)\]/g,
+        (_, t1, t2) => tsBtn(`${t1}–${t2}`, t1))
+      // Single bracketed timestamp [57:30] or [01:00:06]
+      .replace(/\[(\d{2}:\d{2}(?::\d{2})?)\]/g,
+        (_, ts) => tsBtn(ts, ts));
+  }
+
+  /* ========= Inline & Full Markdown Renderers ========= */
+  function renderInlineMarkdown(str) {
+    if (str === null || str === undefined) return '';
+    let s = normalizeTimestamps(normalizeNewlines(str));
+    const slots = [];
+    const hold = (html) => {
+      const idx = slots.length;
+      slots.push(html);
+      return `\x00SLOT${idx}\x00`;
+    };
+
+    // 1. Protect inline code spans before escaping/formatting
+    s = s.replace(/`([^`\n]+)`/g, (_, code) => hold(`<code>${esc(code)}</code>`));
+    // 2. Protect inline LaTeX math spans ($...$) so * or _ inside formulas never becomes italic
+    s = s.replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (m) => hold(esc(m)));
+    // 3. Escape raw HTML
+    s = esc(s);
+    // 4. External HTTP(S) markdown links (protect href, format label)
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => {
+      const fmtLabel = label
+        .replace(/\*\*((?:(?!\*\*).)+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)/g, '$1<em>$2</em>');
+      return hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${fmtLabel}</a>`);
+    });
+    // 5. Sanitize local file:// or relative .md/.txt/.json/.pdf links cleanly
+    s = s.replace(/\[([^\]]+)\]\((?:file:\/\/|\.\.?\/|\/|[^)\s]+\.(?:md|txt|json|pdf)(?:#[^)\s]*)?)[^)]*\)/gi, '<strong>$1</strong>');
+    s = s.replace(/file:\/\/[^\s<)"'）】]+/gi, (m) => {
+      const base = m.split('/').pop() || '';
+      return base ? `<code>${base}</code>` : '';
+    });
+    // 6. Bold **...** (handles inner single * like **杭州南瓜（可可*）** and code slots)
+    s = s.replace(/\*\*((?:(?!\*\*).)+?)\*\*/g, '<strong>$1</strong>');
+    // 7. Italic *...* (only genuine emphasis with non-whitespace inner boundaries)
+    s = s.replace(/(^|[^*])\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)/g, '$1<em>$2</em>');
+    // 8. Convert explicit <br> / <br/>
+    s = s.replace(/&lt;br\s*\/?&gt;/gi, '<br/>');
+    // 9. Linkify clickable timestamps
+    s = linkifyTimestamps(s);
+    // 10. Restore protected slots
+    s = s.replace(/\x00SLOT(\d+)\x00/g, (_, i) => slots[Number(i)]);
+    return s;
+  }
+
+  function stripMarkdown(str) {
+    return normalizeTimestamps(normalizeNewlines(str))
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\*\*((?:(?!\*\*).)+?)\*\*/g, '$1')
+      .replace(/(^|[^*])\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)/g, '$1$2')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function isTableRow(ln) {
+    return /^\s*\|.+\|\s*$/.test(ln);
+  }
+
+  function isTableSep(ln) {
+    return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(ln);
+  }
+
+  function parseTableRow(r) {
+    return r.trim()
+      .replace(/^\||\|$/g, '')
+      .replace(/\\\|/g, '\x00PIPE\x00')
+      .split('|')
+      .map(c => c.replace(/\x00PIPE\x00/g, '|').trim());
+  }
+
+  function renderMarkdown(md) {
+    if (!md) return '';
+    const lines = normalizeNewlines(md).split('\n');
+    const out = [];
+    let inCode = false, codeLang = '', codeBuf = [];
+    let inTable = false, tableRows = [];
+    let inList = null;
+    let bqBuf = [];
+
+    const flushList = () => {
+      if (inList) {
+        out.push(inList === 'ol' ? '</ol>' : '</ul>');
+        inList = null;
+      }
+    };
+
+    const flushBq = () => {
+      if (!bqBuf.length) return;
+      let alertLabel = '';
+      let alertCls = '';
+      const cleaned = [];
+      for (const raw of bqBuf) {
+        const am = raw.trim().match(/^\[!(NOTE|IMPORTANT|TIP|WARNING|CAUTION)\]\s*(.*)$/i);
+        if (am) {
+          const map = {
+            NOTE: ['提示', ''],
+            IMPORTANT: ['重点', 'warn'],
+            TIP: ['建议', 'ok'],
+            WARNING: ['注意', 'warn'],
+            CAUTION: ['警示', 'danger']
+          };
+          const [lbl, cls] = map[am[1].toUpperCase()] || ['提示', ''];
+          alertLabel = lbl;
+          alertCls = cls;
+          if (am[2].trim()) cleaned.push(am[2].trim());
+        } else if (raw.trim()) {
+          cleaned.push(raw.trim());
+        }
+      }
+      if (cleaned.length) {
+        const inner = cleaned.map(l => `<p>${renderInlineMarkdown(l)}</p>`).join('');
+        const prefix = alertLabel ? `<div class="bq-alert-label">${alertLabel}</div>` : '';
+        out.push(`<blockquote class="${alertCls}">${prefix}${inner}</blockquote>`);
+      }
+      bqBuf = [];
+    };
+
+    const flushTable = () => {
+      if (!inTable) return;
+      if (tableRows.length >= 2 && isTableSep(tableRows[1])) {
+        const headers = parseTableRow(tableRows[0]);
+        const alignCells = parseTableRow(tableRows[1]).map(cell => {
+          if (/^:-+:$/.test(cell)) return 'center';
+          if (/^-+:$/.test(cell)) return 'right';
+          return 'left';
+        });
+        const bodyRows = tableRows.slice(2).map(parseTableRow);
+        const thHtml = headers.map((h, i) => {
+          const al = alignCells[i] && alignCells[i] !== 'left' ? ` style="text-align:${alignCells[i]};"` : '';
+          return `<th${al}>${renderInlineMarkdown(h)}</th>`;
+        }).join('');
+        const tbHtml = bodyRows.map(r =>
+          `<tr>${headers.map((_, i) => {
+            const al = alignCells[i] && alignCells[i] !== 'left' ? ` style="text-align:${alignCells[i]};"` : '';
+            return `<td${al}>${renderInlineMarkdown(r[i] ?? '')}</td>`;
+          }).join('')}</tr>`
+        ).join('');
+        out.push(`<div class="table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table></div>`);
+      } else {
+        tableRows.forEach(r => out.push(`<p>${renderInlineMarkdown(r)}</p>`));
+      }
+      tableRows = [];
+      inTable = false;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (trimmed.startsWith('```')) {
+        flushList(); flushTable(); flushBq();
+        if (!inCode) {
+          inCode = true;
+          codeLang = trimmed.slice(3).trim().toLowerCase();
+          codeBuf = [];
+        } else {
+          const rawCode = codeBuf.join('\n');
+          if (codeLang === 'mermaid') {
+            out.push(`<div class="mermaid-wrap"><div class="mermaid" data-mermaid-src="${esc(rawCode)}">${esc(rawCode)}</div></div>`);
+          } else {
+            out.push(`<pre><code>${esc(rawCode)}</code></pre>`);
+          }
+          inCode = false; codeLang = ''; codeBuf = [];
+        }
+        continue;
+      }
+      if (inCode) { codeBuf.push(line); continue; }
+
+      if (trimmed.startsWith('>')) {
+        flushList(); flushTable();
+        bqBuf.push(line.replace(/^\s*>\s?/, ''));
+        continue;
+      } else {
+        flushBq();
+      }
+
+      if (trimmed === '<details>') { flushList(); flushTable(); out.push('<details>'); continue; }
+      if (trimmed === '</details>') { flushList(); flushTable(); out.push('</details>'); continue; }
+      const sumM = trimmed.match(/^<summary>(.*)<\/summary>$/);
+      if (sumM) { flushList(); flushTable(); out.push(`<summary>${renderInlineMarkdown(sumM[1])}</summary>`); continue; }
+
+      // Tables (works even when preceded directly by text with no blank line)
+      if (inTable) {
+        if (isTableRow(line)) {
+          tableRows.push(trimmed);
+          continue;
+        } else {
+          flushTable();
+        }
+      } else if (isTableRow(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        flushList();
+        inTable = true;
+        tableRows.push(trimmed);
+        continue;
+      }
+
+      if (!trimmed) { flushList(); continue; }
+      if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) { flushList(); out.push('<hr/>'); continue; }
+
+      const hm = line.match(/^\s*(#{1,4})\s+(.+)$/);
+      if (hm) {
+        flushList();
+        out.push(`<h${hm[1].length}>${renderInlineMarkdown(hm[2])}</h${hm[1].length}>`);
+        continue;
+      }
+
+      const ulm = line.match(/^(\s*)[-*+]\s+(.+)$/);
+      if (ulm) {
+        if (inList !== 'ul') { flushList(); out.push('<ul>'); inList = 'ul'; }
+        const subCls = ulm[1].length >= 2 ? ' class="sub-li"' : '';
+        out.push(`<li${subCls}>${renderInlineMarkdown(ulm[2])}</li>`);
+        continue;
+      }
+
+      const olm = line.match(/^(\s*)\d+\.\s+(.+)$/);
+      if (olm) {
+        if (inList !== 'ol') { flushList(); out.push('<ol>'); inList = 'ol'; }
+        const subCls = olm[1].length >= 2 ? ' class="sub-li"' : '';
+        out.push(`<li${subCls}>${renderInlineMarkdown(olm[2])}</li>`);
+        continue;
+      }
+
+      flushList();
+      out.push(`<p>${renderInlineMarkdown(line)}</p>`);
+    }
+
+    flushList(); flushTable(); flushBq();
+    if (inCode && codeBuf.length) {
+      out.push(`<pre><code>${esc(codeBuf.join('\n'))}</code></pre>`);
+    }
+    return out.join('\n');
+  }
+
+  function renderRichOrInline(str) {
+    const norm = normalizeNewlines(str).trim();
+    if (!norm) return '';
+    if (norm.includes('\n') || /^\s*([-*+]|\d+\.)\s+/.test(norm)) {
+      return `<div class="md-rich">${renderMarkdown(norm)}</div>`;
+    }
+    return renderInlineMarkdown(norm);
+  }
+
+  function renderMermaidDiagrams(forceReset = false) {
+    if (!window.mermaid) return;
+    try {
+      const themeAttr = document.documentElement.getAttribute('data-theme');
+      const mTheme = themeAttr === 'dark' ? 'dark' : themeAttr === 'sepia' ? 'base' : 'neutral';
+      const nodes = $$('#view-reader .mermaid, #wbBody .mermaid');
+      if (!nodes.length) return;
+      if (forceReset) {
+        nodes.forEach(el => {
+          const src = el.getAttribute('data-mermaid-src');
+          if (src) {
+            el.removeAttribute('data-processed');
+            el.textContent = src;
+          }
+        });
+      }
+      window.mermaid.initialize({
+        startOnLoad: false,
+        theme: mTheme,
+        securityLevel: 'loose',
+        fontFamily: 'PingFang SC, Noto Sans SC, sans-serif'
+      });
+      window.mermaid.run({ nodes });
+    } catch (e) { /* fallback cleanly */ }
   }
 
   function showToast(msg) {
@@ -78,34 +376,126 @@
     ['#1C1917', '#0F766E', '#5EEAD4', 'Helium 12处遗珠 × 思想谱系']
   ];
 
+  function charUnits(ch) {
+    return /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/.test(ch) ? 1.0 : 0.56;
+  }
+
+  function textUnits(str) {
+    let u = 0;
+    for (const ch of String(str || '')) u += charUnits(ch);
+    return u;
+  }
+
+  function truncateUnits(str, maxUnits) {
+    const s = String(str || '').trim();
+    if (textUnits(s) <= maxUnits) return s;
+    let out = '', u = 0;
+    for (const ch of s) {
+      const cu = charUnits(ch);
+      if (u + cu > maxUnits - 1) break;
+      out += ch;
+      u += cu;
+    }
+    return out.replace(/[：:、，,\s·—-]+$/, '') + '…';
+  }
+
+  function wrapSvgLines(text, maxUnits = 17.2, maxLines = 2) {
+    const raw = String(text || '').trim();
+    if (textUnits(raw) <= maxUnits) return [raw];
+
+    // If there is a Chinese/ASCII colon whose prefix fits cleanly on line 1, split right there for crisp magazine hierarchy
+    const colonIdx = raw.search(/[：:]/);
+    if (colonIdx > 0) {
+      const head = raw.slice(0, colonIdx).trim();
+      const tail = raw.slice(colonIdx + 1).trim();
+      if (tail && textUnits(head) >= 4 && textUnits(head) <= maxUnits + 0.4) {
+        return [head, truncateUnits(tail, maxUnits)];
+      }
+    }
+
+    // Prefer splitting at a natural pause (、 ， · 与) within the ideal range [8..maxUnits]
+    const tokens = raw.match(/[A-Za-z0-9._+-]+(?:\s*[\u4E00-\u9FFF])?|[\s\S]/g) || [];
+    const lines = [];
+    let cur = '', curU = 0;
+    const pauseChars = new Set(['、', '，', ',', '：', ':', '·', '—', '｜', '|', '）', ')']);
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const tu = textUnits(tok);
+      // Consume dangling punctuation onto line 1 rather than starting line 2 with punctuation
+      if (lines.length < maxLines - 1 && curU + tu > maxUnits && pauseChars.has(tok.trim())) {
+        lines.push(cur.replace(/[：:、，,\s·—-]+$/, '').trim());
+        cur = '';
+        curU = 0;
+        continue;
+      }
+      if (curU + tu <= maxUnits) {
+        cur += tok;
+        curU += tu;
+      } else if (lines.length < maxLines - 1) {
+        let splitAt = -1;
+        for (let k = cur.length - 1; k >= Math.floor(cur.length * 0.45); k--) {
+          if (pauseChars.has(cur[k])) { splitAt = k + 1; break; }
+        }
+        if (splitAt === -1) {
+          for (let k = cur.length - 1; k >= Math.floor(cur.length * 0.45); k--) {
+            if (cur[k] === '与' || cur[k] === '及' || cur[k] === '和') { splitAt = k; break; }
+          }
+        }
+        if (splitAt > 0 && splitAt <= cur.length) {
+          lines.push(cur.slice(0, splitAt).replace(/[：:、，,\s·—-]+$/, '').trim());
+          cur = cur.slice(splitAt).replace(/^[：:、，,\s·—-]+/, '') + tok;
+          curU = textUnits(cur);
+        } else {
+          lines.push(cur.replace(/[：:、，,\s·—-]+$/, '').trim());
+          cur = tok.replace(/^[：:、，,\s·—-]+/, '');
+          curU = textUnits(cur);
+        }
+      } else {
+        lines.push(truncateUnits(cur + tok, maxUnits));
+        cur = '';
+        break;
+      }
+    }
+    if (cur.trim() && lines.length < maxLines) {
+      lines.push(truncateUnits(cur.replace(/^[：:、，,\s·—-]+/, '').trim(), maxUnits));
+    }
+    return lines;
+  }
+
   function makeCoverSvg(idx, kicker, headline, subline) {
     const [c1, c2, acc, formula] = COVER_THEMES[idx % COVER_THEMES.length];
-    const shortTitle = headline.length > 18 ? headline.slice(0, 18) + '…' : headline;
-    const shortSub = subline.length > 26 ? subline.slice(0, 26) + '…' : subline;
-    // Different geometric diagram motif per index
+    const cleanKicker = truncateUnits(kicker, 24);
+    const titleLines = wrapSvgLines(headline, 17.2, 2);
+    const cleanSub = truncateUnits(subline, 26);
+    const pillWidth = Math.min(352, Math.max(120, Math.round(textUnits(formula) * 11.4 + 28)));
+    const isTwoLine = titleLines.length > 1;
+    const ruleY = isTwoLine ? 142 : 122;
+    const subY = isTwoLine ? 166 : 148;
+
     const motifType = idx % 5;
     let motif = '';
     if (motifType === 0) {
-      motif = `<circle cx="315" cy="112" r="56" fill="none" stroke="${acc}" stroke-width="2" stroke-dasharray="6 4" opacity="0.55"/>
-               <circle cx="315" cy="112" r="32" fill="${acc}" opacity="0.18"/>
-               <circle cx="315" cy="112" r="8" fill="${acc}" opacity="0.85"/>`;
+      motif = `<circle cx="332" cy="116" r="62" fill="none" stroke="${acc}" stroke-width="1.8" stroke-dasharray="6 4" opacity="0.42"/>
+               <circle cx="332" cy="116" r="34" fill="${acc}" opacity="0.14"/>
+               <circle cx="332" cy="116" r="7" fill="${acc}" opacity="0.72"/>`;
     } else if (motifType === 1) {
-      motif = `<rect x="260" y="130" width="22" height="54" rx="4" fill="rgba(255,255,255,0.2)"/>
-               <rect x="292" y="102" width="22" height="82" rx="4" fill="rgba(255,255,255,0.34)"/>
-               <rect x="324" y="68" width="22" height="116" rx="4" fill="${acc}" opacity="0.85"/>`;
+      motif = `<rect x="282" y="138" width="20" height="48" rx="4" fill="rgba(255,255,255,0.14)"/>
+               <rect x="312" y="110" width="20" height="76" rx="4" fill="rgba(255,255,255,0.24)"/>
+               <rect x="342" y="76" width="20" height="110" rx="4" fill="${acc}" opacity="0.68"/>`;
     } else if (motifType === 2) {
-      motif = `<path d="M245 162 Q290 148 318 112 T370 64" fill="none" stroke="${acc}" stroke-width="3" opacity="0.9"/>
-               <path d="M245 128 Q295 138 370 176" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2" stroke-dasharray="5 4"/>`;
+      motif = `<path d="M268 168 Q308 152 332 116 T382 68" fill="none" stroke="${acc}" stroke-width="2.6" opacity="0.75"/>
+               <path d="M268 134 Q314 144 382 180" fill="none" stroke="rgba(255,255,255,0.32)" stroke-width="1.8" stroke-dasharray="5 4"/>`;
     } else if (motifType === 3) {
-      motif = `<polygon points="262,72 368,72 346,104 284,104" fill="rgba(255,255,255,0.16)"/>
-               <polygon points="284,110 346,110 330,140 300,140" fill="rgba(255,255,255,0.28)"/>
-               <polygon points="300,146 330,146 322,174 308,174" fill="${acc}" opacity="0.9"/>`;
+      motif = `<polygon points="282,76 376,76 356,106 302,106" fill="rgba(255,255,255,0.12)"/>
+               <polygon points="302,112 356,112 342,140 316,140" fill="rgba(255,255,255,0.22)"/>
+               <polygon points="316,146 342,146 335,172 323,172" fill="${acc}" opacity="0.75"/>`;
     } else {
-      motif = `<rect x="248" y="114" width="124" height="12" rx="6" fill="rgba(255,255,255,0.2)"/>
-               <rect x="248" y="114" width="96" height="12" rx="6" fill="rgba(255,255,255,0.75)"/>
-               <rect x="348" y="114" width="24" height="12" rx="6" fill="${acc}"/>
-               <circle cx="268" cy="120" r="18" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="2"/>
-               <circle cx="360" cy="120" r="14" fill="none" stroke="${acc}" stroke-width="2.5"/>`;
+      motif = `<rect x="268" y="122" width="110" height="10" rx="5" fill="rgba(255,255,255,0.16)"/>
+               <rect x="268" y="122" width="82" height="10" rx="5" fill="rgba(255,255,255,0.58)"/>
+               <rect x="354" y="122" width="24" height="10" rx="5" fill="${acc}" opacity="0.85"/>
+               <circle cx="286" cy="127" r="16" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="1.8"/>
+               <circle cx="366" cy="127" r="13" fill="none" stroke="${acc}" stroke-width="2.2" opacity="0.82"/>`;
     }
 
     return `<svg viewBox="0 0 400 250" xmlns="http://www.w3.org/2000/svg">
@@ -113,122 +503,27 @@
         <linearGradient id="cg${idx}" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/>
         </linearGradient>
+        <linearGradient id="scrim${idx}" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="${c1}" stop-opacity="0.72"/>
+          <stop offset="68%" stop-color="${c1}" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="${c1}" stop-opacity="0"/>
+        </linearGradient>
       </defs>
       <rect width="400" height="250" fill="url(#cg${idx})"/>
-      <g stroke="rgba(255,255,255,0.06)" stroke-width="1">
+      <g stroke="rgba(255,255,255,0.055)" stroke-width="1">
         <line x1="0" y1="62" x2="400" y2="62"/><line x1="0" y1="125" x2="400" y2="125"/><line x1="0" y1="188" x2="400" y2="188"/>
         <line x1="133" y1="0" x2="133" y2="250"/><line x1="266" y1="0" x2="266" y2="250"/>
       </g>
       ${motif}
-      <text x="22" y="76" fill="${acc}" font-size="11.5" font-weight="700" letter-spacing="0.8">${esc(kicker)}</text>
-      <text x="22" y="112" fill="#FFFFFF" font-size="19" font-weight="800" font-family="Songti SC, Noto Serif SC, Georgia, serif">${esc(shortTitle)}</text>
-      <rect x="22" y="128" width="42" height="3" rx="1.5" fill="${acc}"/>
-      <text x="22" y="156" fill="rgba(255,255,255,0.78)" font-size="12">${esc(shortSub)}</text>
-      <rect x="22" y="196" width="${Math.min(230, formula.length * 10 + 28)}" height="24" rx="12" fill="rgba(255,255,255,0.12)"/>
+      <rect width="400" height="250" fill="url(#scrim${idx})"/>
+      <text x="22" y="68" fill="${acc}" font-size="11" font-weight="700" letter-spacing="0.6">${esc(cleanKicker)}</text>
+      <text x="22" y="102" fill="#FFFFFF" font-size="18" font-weight="800" font-family="Songti SC, Noto Serif SC, Georgia, serif">${esc(titleLines[0] || '')}</text>
+      ${isTwoLine ? `<text x="22" y="128" fill="rgba(255,255,255,0.95)" font-size="17.5" font-weight="800" font-family="Songti SC, Noto Serif SC, Georgia, serif">${esc(titleLines[1])}</text>` : ''}
+      <rect x="22" y="${ruleY}" width="40" height="3" rx="1.5" fill="${acc}"/>
+      <text x="22" y="${subY}" fill="rgba(255,255,255,0.78)" font-size="11.5">${esc(cleanSub)}</text>
+      <rect x="22" y="196" width="${pillWidth}" height="24" rx="12" fill="rgba(255,255,255,0.13)" stroke="rgba(255,255,255,0.14)" stroke-width="0.8"/>
       <text x="34" y="212" fill="#F8FAFC" font-size="11" font-weight="600">${esc(formula)}</text>
     </svg>`;
-  }
-
-  /* ========= Lightweight Markdown Renderer (merged blockquotes + Mermaid diagrams) ========= */
-  function renderMarkdown(md) {
-    if (!md) return '';
-    const lines = md.replace(/\r\n/g, '\n').split('\n');
-    let out = [], inCode = false, codeLang = '', codeBuf = [], inTable = false, tableRows = [], inList = null, bqBuf = [];
-    const flushList = () => { if (inList) { out.push(inList === 'ol' ? '</ol>' : '</ul>'); inList = null; } };
-    const flushBq = () => {
-      if (!bqBuf.length) return;
-      let alertLabel = '';
-      let alertCls = '';
-      const cleaned = [];
-      for (const raw of bqBuf) {
-        const am = raw.match(/^\[!(NOTE|IMPORTANT|TIP|WARNING|CAUTION)\]\s*(.*)$/i);
-        if (am) {
-          const map = { NOTE: ['提示', ''], IMPORTANT: ['重点', 'warn'], TIP: ['建议', ''], WARNING: ['注意', 'warn'], CAUTION: ['警示', 'danger'] };
-          const [lbl, cls] = map[am[1].toUpperCase()] || ['提示', ''];
-          alertLabel = lbl;
-          alertCls = cls;
-          if (am[2].trim()) cleaned.push(am[2].trim());
-        } else if (raw.trim()) {
-          cleaned.push(raw.trim());
-        }
-      }
-      if (cleaned.length) {
-        const inner = cleaned.map(l => `<p style="margin:4px 0;">${inlineMd(l)}</p>`).join('');
-        const prefix = alertLabel ? `<div style="font-size:12px;font-weight:700;color:var(--cobalt);margin-bottom:4px;letter-spacing:0.04em;">${alertLabel}</div>` : '';
-        out.push(`<blockquote class="${alertCls}">${prefix}${inner}</blockquote>`);
-      }
-      bqBuf = [];
-    };
-    const flushTable = () => {
-      if (!inTable) return;
-      if (tableRows.length >= 2) {
-        const parseRow = r => r.replace(/^\||\|$/g, '').split('|').map(c => inlineMd(c.trim()));
-        const headers = parseRow(tableRows[0]);
-        const bodyRows = tableRows.slice(2).map(parseRow);
-        out.push(`<div class="table-wrap"><table><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${bodyRows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
-      }
-      tableRows = []; inTable = false;
-    };
-    const inlineMd = (s) => linkifyTimestamps(
-      esc(s)
-        .replace(/`([^`]+)`/g, '<code>$1</code>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-        .replace(/\[([^\]]+)\]\((?:file:\/\/|\.\.?\/)[^)]+\)/g, '<strong>$1</strong>')
-        .replace(/&lt;br&gt;/gi, '<br/>')
-    );
-
-    for (const line of lines) {
-      if (line.startsWith('```')) {
-        flushList(); flushTable(); flushBq();
-        if (!inCode) { inCode = true; codeLang = line.slice(3).trim().toLowerCase(); codeBuf = []; }
-        else {
-          if (codeLang === 'mermaid') {
-            out.push(`<div class="mermaid-wrap"><div class="mermaid">${esc(codeBuf.join('\n'))}</div></div>`);
-          } else {
-            out.push(`<pre><code>${esc(codeBuf.join('\n'))}</code></pre>`);
-          }
-          inCode = false; codeLang = '';
-        }
-        continue;
-      }
-      if (inCode) { codeBuf.push(line); continue; }
-      if (line.startsWith('>')) {
-        flushList(); flushTable();
-        bqBuf.push(line.replace(/^>\s?/, ''));
-        continue;
-      } else {
-        flushBq();
-      }
-      if (line.trim() === '<details>') { flushList(); flushTable(); out.push('<details>'); continue; }
-      if (line.trim() === '</details>') { flushList(); flushTable(); out.push('</details>'); continue; }
-      const sumM = line.trim().match(/^<summary>(.*)<\/summary>$/);
-      if (sumM) { out.push(`<summary>${inlineMd(sumM[1])}</summary>`); continue; }
-      if (/^\|.*\|$/.test(line.trim())) { flushList(); inTable = true; tableRows.push(line.trim()); continue; }
-      else flushTable();
-      if (!line.trim()) { flushList(); continue; }
-      if (/^---+$/.test(line.trim())) { flushList(); out.push('<hr style="border:none;border-top:1px solid var(--line);margin:20px 0;"/>'); continue; }
-      const hm = line.match(/^(#{1,4})\s+(.+)$/);
-      if (hm) { flushList(); out.push(`<h${hm[1].length}>${inlineMd(hm[2])}</h${hm[1].length}>`); continue; }
-      const ulm = line.match(/^\s*[-*]\s+(.+)$/);
-      if (ulm) { if (inList !== 'ul') { flushList(); out.push('<ul>'); inList = 'ul'; } out.push(`<li>${inlineMd(ulm[1])}</li>`); continue; }
-      const olm = line.match(/^\s*\d+\.\s+(.+)$/);
-      if (olm) { if (inList !== 'ol') { flushList(); out.push('<ol>'); inList = 'ol'; } out.push(`<li>${inlineMd(olm[1])}</li>`); continue; }
-      flushList();
-      out.push(`<p>${inlineMd(line)}</p>`);
-    }
-    flushList(); flushTable(); flushBq();
-    return out.join('\n');
-  }
-
-  function renderMermaidDiagrams() {
-    if (window.mermaid) {
-      try {
-        const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'neutral';
-        window.mermaid.initialize({ startOnLoad: false, theme, securityLevel: 'loose', fontFamily: 'PingFang SC, Noto Sans SC, sans-serif' });
-        window.mermaid.run({ querySelector: '#view-reader .mermaid, #wbBody .mermaid' });
-      } catch (e) { /* fallback cleanly */ }
-    }
   }
 
   /* ========= Codex Verified Pure-JS Engines ========= */
@@ -311,7 +606,7 @@
       readMin: `${Math.max(5, Math.round((s.key_concepts.length + s.deep_analysis_points.length) * 0.9))} 分钟`,
       badge: `${s.key_concepts.length} 概念 · ${s.cases_or_examples.length} 案例`,
       title: s.title,
-      excerpt: s.one_line_takeaway,
+      excerpt: stripMarkdown(s.one_line_takeaway),
       hook: s.key_concepts.slice(0, 2).map(c => c.name).join(' · '),
       type: 'section',
       data: s
@@ -431,60 +726,66 @@
       const s = ch.data;
       bodyHtml = `
         <div class="article-lead">
-          <strong>核心结论：</strong>${linkifyTimestamps(esc(s.one_line_takeaway))}
+          <strong>核心结论：</strong>${renderInlineMarkdown(s.one_line_takeaway)}
         </div>
-        <p class="article-p">${linkifyTimestamps(esc(s.core_thesis))}</p>
+        <div class="md-prose">${renderMarkdown(s.core_thesis)}</div>
 
         <h2 class="article-h2">一、核心概念拆解（${s.key_concepts.length}）</h2>
         ${s.key_concepts.map(c => `
           <div class="editorial-card">
             <div class="editorial-card-title">
-              <span>${esc(c.name)}</span>
+              <span>${renderInlineMarkdown(c.name)}</span>
               ${tsBtn(c.timestamp)}
             </div>
-            <p class="article-p" style="margin:0 0 6px;font-size:15px;">${esc(c.definition)}</p>
-            <div class="muted"><strong>为何关键：</strong>${esc(c.why_it_matters)}</div>
+            <div class="md-rich">${renderMarkdown(c.definition)}</div>
+            <div class="why-line"><strong>为何关键：</strong>${renderInlineMarkdown(c.why_it_matters)}</div>
           </div>
         `).join('')}
 
         <h2 class="article-h2">二、深度逻辑推演（${s.deep_analysis_points.length}）</h2>
         ${s.deep_analysis_points.map(p => `
-          <div style="margin-bottom:22px;">
-            <div class="editorial-card-title" style="font-family:var(--font-serif);font-size:17px;">
-              <span>${esc(p.heading)}</span>
+          <section class="analysis-point">
+            <h3 class="analysis-point-head">
+              <span>${renderInlineMarkdown(p.heading)}</span>
               ${tsBtn(p.timestamp)}
+            </h3>
+            <div class="md-prose">${renderMarkdown(p.analysis)}</div>
+            <div class="callout-box">
+              <div class="callout-label">实战启示</div>
+              <div>${renderRichOrInline(p.practical_implication)}</div>
             </div>
-            <p class="article-p">${linkifyTimestamps(esc(p.analysis))}</p>
-            <div class="callout-box"><strong>实战启示：</strong>${esc(p.practical_implication)}</div>
-          </div>
+          </section>
         `).join('')}
 
         <h2 class="article-h2">三、现场案例与证据（${s.cases_or_examples.length}）</h2>
         ${s.cases_or_examples.map(ce => `
           <div class="editorial-card">
             <div class="editorial-card-title">
-              <span>${esc(ce.name)}</span>
+              <span>${renderInlineMarkdown(ce.name)}</span>
               ${tsBtn(ce.timestamp)}
             </div>
-            <p class="article-p" style="margin:0 0 8px;font-size:15px;">${linkifyTimestamps(esc(ce.details))}</p>
-            <div class="callout-box warn" style="margin-top:6px;"><strong>提炼教训：</strong>${esc(ce.lesson)}</div>
+            <div class="md-rich">${renderMarkdown(ce.details)}</div>
+            <div class="callout-box warn">
+              <div class="callout-label">提炼教训</div>
+              <div>${renderRichOrInline(ce.lesson)}</div>
+            </div>
           </div>
         `).join('')}
 
         <h2 class="article-h2">四、本节高光原话（${s.quotes.length}）</h2>
         ${s.quotes.map(q => `
           <blockquote class="quote-block">
-            <p>“${esc(q.quote)}”</p>
+            <p>“${renderInlineMarkdown(q.quote)}”</p>
             <footer>
-              <span>${esc(q.context)}</span>
+              <span>${renderInlineMarkdown(q.context)}</span>
               ${tsBtn(q.timestamp)}
             </footer>
           </blockquote>
         `).join('')}
 
         <h2 class="article-h2">五、留给没参会小伙伴的自省思考</h2>
-        <ol style="padding-left:22px;line-height:1.9;">
-          ${s.reflection_questions.map(rq => `<li style="margin-bottom:8px;">${esc(rq)}</li>`).join('')}
+        <ol class="reflection-list">
+          ${s.reflection_questions.map(rq => `<li>${renderInlineMarkdown(String(rq).replace(/^\s*\d+[\.\、]\s*/, ''))}</li>`).join('')}
         </ol>
       `;
     } else if (ch.type === 'markdown') {
@@ -502,20 +803,20 @@
         ${a16.map((ins, i) => `
           <div class="editorial-card">
             <div class="editorial-card-title">
-              <span>${i + 1}. ${esc(ins.title)}</span>
+              <span>${i + 1}. ${renderInlineMarkdown(ins.title)}</span>
               ${tsBtn(ins.timestamp)}
             </div>
-            <div style="font-size:14.5px;color:var(--rose);margin-bottom:5px;"><strong>常见误区：</strong>${esc(ins.common_myth)}</div>
-            <div style="font-size:14.5px;margin-bottom:6px;"><strong>教授洞见：</strong>${esc(ins.professors_view)}</div>
-            <div class="muted"><strong>辩证补充：</strong>${esc(ins.dialectical_note)}</div>
+            <div style="font-size:14.5px;color:var(--rose);margin-bottom:7px;line-height:1.72;"><strong>常见误区：</strong>${renderInlineMarkdown(ins.common_myth)}</div>
+            <div class="md-rich" style="margin-bottom:8px;"><strong>教授洞见：</strong>${renderRichOrInline(ins.professors_view)}</div>
+            <div class="why-line"><strong>辩证补充：</strong>${renderInlineMarkdown(ins.dialectical_note)}</div>
           </div>
         `).join('')}
         <h2 class="article-h2">三、24 条值得抄录的原话金句（A15）</h2>
         ${a15.map(q => `
           <blockquote class="quote-block">
-            <p>“${esc(q.quote)}”</p>
+            <p>“${renderInlineMarkdown(q.quote)}”</p>
             <footer>
-              <span>[${esc(q.theme)}] ${esc(q.deep_meaning)}</span>
+              <span>[${esc(q.theme)}] ${renderInlineMarkdown(q.deep_meaning)}</span>
               <span style="display:flex;gap:6px;align-items:center;flex:none;">
                 ${tsBtn(q.timestamp)}
                 <button class="chip" data-copy-quote="${esc(q.quote + ' —— 张鸣教授 [' + q.timestamp + ']')}">复制</button>
@@ -526,9 +827,12 @@
         <h2 class="article-h2">四、总编批判性盲区（A20）</h2>
         ${a20.critical_blindspots.map((b, i) => `
           <div class="editorial-card">
-            <div class="editorial-card-title"><span>${i + 1}. ${esc(b.blindspot)}</span></div>
-            <p class="article-p" style="font-size:14.5px;margin:0 0 6px;"><strong>警惕点：</strong>${esc(b.why_it_matters)}</p>
-            <div class="callout-box"><strong>平衡补丁：</strong>${esc(b.balanced_perspective)}</div>
+            <div class="editorial-card-title"><span>${i + 1}. ${renderInlineMarkdown(b.blindspot)}</span></div>
+            <p class="article-p" style="font-size:14.5px;margin:0 0 8px;"><strong>警惕点：</strong>${renderInlineMarkdown(b.why_it_matters)}</p>
+            <div class="callout-box">
+              <div class="callout-label">平衡补丁</div>
+              <div>${renderInlineMarkdown(b.balanced_perspective)}</div>
+            </div>
           </div>
         `).join('')}
       `;
@@ -750,7 +1054,7 @@
         </div>
 
         <h3 style="font-family:var(--font-serif);margin:0 0 10px;color:var(--ink);">本周必须执行的 3 条精准行动</h3>
-        <div class="callout-box" style="border-left-color:var(--cobalt);background:var(--cobalt-soft);margin-bottom:10px;"><strong>① 资源边界守卫：</strong>${esc(r.actions[0])}</div>
+        <div class="callout-box info" style="margin-bottom:10px;"><strong>① 资源边界守卫：</strong>${esc(r.actions[0])}</div>
         <div class="callout-box" style="margin-bottom:10px;"><strong>② 交易与资产动作：</strong>${esc(r.actions[1])}</div>
         <div class="callout-box warn"><strong>③ AI 工作流验证（第 ${barbellState.d} 层）：</strong>${esc(r.actions[2])}</div>
       `;
@@ -774,11 +1078,11 @@
     const yTicks = [0, maxY * 0.25, maxY * 0.5, maxY * 0.75, maxY];
     const mA = resA.points[simHoverMonth], mB = resB.points[simHoverMonth];
 
-    const sliderCard = (k, title, col) => {
+    const sliderCard = (k, title, colVar) => {
       const s = simState[k], r = k === 'A' ? resA : resB;
       return `
-        <div class="editorial-card" style="margin:0;border-top:3px solid ${col};">
-          <div class="editorial-card-title"><span>${title}</span><span style="color:${col};font-family:var(--font-num);">${r.label} · ${r.end.toFixed(2)}</span></div>
+        <div class="editorial-card" style="margin:0;border-top:3px solid ${colVar};">
+          <div class="editorial-card-title"><span>${title}</span><span style="color:${colVar};font-family:var(--font-num);">${r.label} · ${r.end.toFixed(2)}</span></div>
           <div class="control-group"><label class="control-label"><span>输入质量 q</span><span>${s.Q}%</span></label><input type="range" data-sim="${k}:Q" min="0" max="100" step="1" value="${s.Q}" /></div>
           <div class="control-group"><label class="control-label"><span>AI 杠杆 L</span><span>${s.L.toFixed(1)}x</span></label><input type="range" data-sim="${k}:L" min="1" max="4" step="0.1" value="${s.L}" /></div>
           <div class="control-group"><label class="control-label"><span>资产沉淀率 r</span><span>${s.R}%</span></label><input type="range" data-sim="${k}:R" min="0" max="100" step="1" value="${s.R}" /></div>
@@ -803,16 +1107,16 @@
         </div>
 
         <div class="grid-2" style="margin-bottom:16px;">
-          ${sliderCard('A', '情景 A（实线 · 高质量输入）', '#1D4ED8')}
-          ${sliderCard('B', '情景 B（虚线 · 低质量输入）', '#EA580C')}
+          ${sliderCard('A', '情景 A（实线 · 高质量输入）', 'var(--cobalt)')}
+          ${sliderCard('B', '情景 B（虚线 · 低质量输入）', 'var(--accent)')}
         </div>
 
         <div class="chart-box">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;font-size:13.5px;font-weight:700;margin-bottom:8px;gap:8px;">
             <div>
-              <span style="color:#1D4ED8;">● A 末月：${resA.end.toFixed(2)}</span> &nbsp;|&nbsp;
-              <span style="color:#EA580C;">■ B 末月：${resB.end.toFixed(2)}</span> &nbsp;|&nbsp;
-              <span>末月差距：${gap >= 0 ? '+' : ''}${gap.toFixed(2)}</span>
+              <span style="color:var(--cobalt);">● A 末月：${resA.end.toFixed(2)}</span> &nbsp;|&nbsp;
+              <span style="color:var(--accent);">■ B 末月：${resB.end.toFixed(2)}</span> &nbsp;|&nbsp;
+              <span style="color:var(--ink);">末月差距：${gap >= 0 ? '+' : ''}${gap.toFixed(2)}</span>
             </div>
             <span class="muted" style="font-weight:500;">点击节点查看单月 4 项分解（当前：第 ${simHoverMonth} 月）</span>
           </div>
@@ -820,18 +1124,18 @@
             ${yTicks.map(v => `<line x1="${padL}" y1="${yPos(v)}" x2="${W - padR}" y2="${yPos(v)}" stroke="var(--line-strong)" stroke-width="1"/><text x="${padL - 8}" y="${yPos(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v.toFixed(0)}</text>`).join('')}
             <line x1="${padL}" y1="${y100}" x2="${W - padR}" y2="${y100}" stroke="var(--ok)" stroke-width="1.4" stroke-dasharray="5 4"/>
             ${resA.points.map(p => `<text x="${xPos(p.month)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="${p.month === simHoverMonth ? 'var(--cobalt)' : 'var(--muted)'}" font-weight="${p.month === simHoverMonth ? '700' : '400'}">${p.month}月</text>`).join('')}
-            <path d="${pathA}" fill="none" stroke="#1D4ED8" stroke-width="3"/>
-            <path d="${pathB}" fill="none" stroke="#EA580C" stroke-width="3" stroke-dasharray="7 5"/>
-            ${resA.points.map(p => `<circle cx="${xPos(p.month)}" cy="${yPos(p.X)}" r="${p.month === simHoverMonth ? 6 : 4}" fill="#1D4ED8" stroke="#fff" stroke-width="1.5" style="cursor:pointer;" data-sim-month="${p.month}"/>`).join('')}
-            ${resB.points.map(p => `<rect x="${xPos(p.month) - (p.month === simHoverMonth ? 5.5 : 3.5)}" y="${yPos(p.X) - (p.month === simHoverMonth ? 5.5 : 3.5)}" width="${p.month === simHoverMonth ? 11 : 7}" height="${p.month === simHoverMonth ? 11 : 7}" fill="#EA580C" stroke="#fff" stroke-width="1.5" style="cursor:pointer;" data-sim-month="${p.month}"/>`).join('')}
+            <path d="${pathA}" fill="none" stroke="var(--cobalt)" stroke-width="3"/>
+            <path d="${pathB}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="7 5"/>
+            ${resA.points.map(p => `<circle cx="${xPos(p.month)}" cy="${yPos(p.X)}" r="${p.month === simHoverMonth ? 6 : 4}" fill="var(--cobalt)" stroke="var(--surface)" stroke-width="1.5" style="cursor:pointer;" data-sim-month="${p.month}"/>`).join('')}
+            ${resB.points.map(p => `<rect x="${xPos(p.month) - (p.month === simHoverMonth ? 5.5 : 3.5)}" y="${yPos(p.X) - (p.month === simHoverMonth ? 5.5 : 3.5)}" width="${p.month === simHoverMonth ? 11 : 7}" height="${p.month === simHoverMonth ? 11 : 7}" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" style="cursor:pointer;" data-sim-month="${p.month}"/>`).join('')}
           </svg>
           <div class="grid-2" style="margin-top:12px;">
             <div class="editorial-card" style="margin:0;background:var(--surface);">
-              <strong style="color:#1D4ED8;">情景 A · 第 ${simHoverMonth} 月（${mA.X.toFixed(2)}）</strong>
+              <strong style="color:var(--cobalt);">情景 A · 第 ${simHoverMonth} 月（${mA.X.toFixed(2)}）</strong>
               ${simHoverMonth === 0 ? '<div class="muted">初始基线 100.00</div>' : `<div style="font-size:12.5px;margin-top:6px;">复用 R₁ +${(mA.gain * 100).toFixed(2)}% ｜ 返工 R₂ -${(mA.rework * 100).toFixed(2)}% ｜ 约束 B -${(mA.capacity * 100).toFixed(2)}% ｜ 失效 -1.00% ｜ 净增速 <strong>${(mA.g * 100).toFixed(2)}%</strong></div>`}
             </div>
             <div class="editorial-card" style="margin:0;background:var(--surface);">
-              <strong style="color:#EA580C;">情景 B · 第 ${simHoverMonth} 月（${mB.X.toFixed(2)}）</strong>
+              <strong style="color:var(--accent);">情景 B · 第 ${simHoverMonth} 月（${mB.X.toFixed(2)}）</strong>
               ${simHoverMonth === 0 ? '<div class="muted">初始基线 100.00</div>' : `<div style="font-size:12.5px;margin-top:6px;">复用 R₁ +${(mB.gain * 100).toFixed(2)}% ｜ 返工 R₂ -${(mB.rework * 100).toFixed(2)}% ｜ 约束 B -${(mB.capacity * 100).toFixed(2)}% ｜ 失效 -1.00% ｜ 净增速 <strong>${(mB.g * 100).toFixed(2)}%</strong></div>`}
             </div>
           </div>
@@ -856,7 +1160,7 @@
     const nodes = BUNDLE.cross_cutting.A19.knowledge_graph_nodes;
     const edges = BUNDLE.cross_cutting.A19.knowledge_graph_edges;
     const groups = [...new Set(nodes.map(n => n.group))];
-    const palette = ['#1D4ED8', '#059669', '#EA580C', '#DC2626', '#7C3AED', '#0891B2'];
+    const palette = ['#2563EB', '#059669', '#EA580C', '#DC2626', '#7C3AED', '#0891B2'];
     const colorOf = g => palette[groups.indexOf(g) % palette.length];
     const W = 740, H = 500, cx = W / 2, cy = H / 2, rx = 285, ry = 195;
     const pos = {};
@@ -884,14 +1188,14 @@
               }).join('')}
               ${nodes.map(n => {
                 const p = pos[n.id], isSel = n.id === selectedKgNode, isRel = relIds.has(n.id), col = colorOf(n.group);
-                return `<g class="kg-node" data-kg-id="${esc(n.id)}" opacity="${isRel ? 1 : 0.35}"><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isSel ? 18 : 13}" fill="${col}" stroke="${isSel ? 'var(--ink)' : '#fff'}" stroke-width="${isSel ? 3 : 2}"/><text x="${p.x.toFixed(1)}" y="${(p.y + (p.y > cy ? 28 : -20)).toFixed(1)}" text-anchor="middle" font-size="${isSel ? 12.5 : 11}" font-weight="${isSel ? 700 : 500}" fill="var(--ink)">${esc(n.label)}</text></g>`;
+                return `<g class="kg-node" data-kg-id="${esc(n.id)}" opacity="${isRel ? 1 : 0.35}"><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isSel ? 18 : 13}" fill="${col}" stroke="${isSel ? 'var(--ink)' : 'var(--surface)'}" stroke-width="${isSel ? 3 : 2}"/><text x="${p.x.toFixed(1)}" y="${(p.y + (p.y > cy ? 28 : -20)).toFixed(1)}" text-anchor="middle" font-size="${isSel ? 12.5 : 11}" font-weight="${isSel ? 700 : 500}" fill="var(--ink)">${esc(n.label)}</text></g>`;
               }).join('')}
             </svg>
           </div>
           <div class="editorial-card" style="margin:0;">
             <div style="font-size:12px;font-weight:700;color:${colorOf(activeNode.group)};margin-bottom:4px;">${esc(activeNode.group)}</div>
             <h3 style="font-family:var(--font-serif);margin:0 0 8px;color:var(--ink);">${esc(activeNode.label)}</h3>
-            <p style="font-size:14px;margin:0 0 14px;">${linkifyTimestamps(esc(activeNode.summary))}</p>
+            <p style="font-size:14px;margin:0 0 14px;line-height:1.75;">${renderInlineMarkdown(activeNode.summary)}</p>
             <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px;">关联因果链（${relEdges.length}）</div>
             ${relEdges.map(e => {
               const otherId = e.from === selectedKgNode ? e.to : e.from;
@@ -929,14 +1233,14 @@
           ${personas.map((per, i) => `<button class="chip ${i === activePersonaIdx ? 'active' : ''}" data-persona="${i}">${esc(per.name)}</button>`).join('')}
         </div>
 
-        <div class="callout-box" style="border-left-color:var(--cobalt);background:var(--cobalt-soft);margin-bottom:14px;">
-          <strong>痛点画像：</strong>${esc(p.pain_point)}<br/>
-          <strong>底层诊断：</strong>${esc(p.core_diagnosis)}
+        <div class="callout-box info" style="margin-bottom:14px;">
+          <strong>痛点画像：</strong>${renderInlineMarkdown(p.pain_point)}<br/>
+          <strong>底层诊断：</strong>${renderInlineMarkdown(p.core_diagnosis)}
         </div>
 
         <div class="grid-2" style="margin-bottom:16px;">
-          <div class="editorial-card" style="margin:0;border-left:3.5px solid var(--cobalt);"><strong>守底盘（80%）</strong><p style="margin:6px 0 0;font-size:14px;">${esc(p.barbell_base)}</p></div>
-          <div class="editorial-card" style="margin:0;border-left:3.5px solid var(--accent);"><strong>探索仓（20%）</strong><p style="margin:6px 0 0;font-size:14px;">${esc(p.barbell_explore)}</p></div>
+          <div class="editorial-card" style="margin:0;border-left:3.5px solid var(--cobalt);"><strong>守底盘（80%）</strong><p style="margin:6px 0 0;font-size:14px;line-height:1.72;">${renderInlineMarkdown(p.barbell_base)}</p></div>
+          <div class="editorial-card" style="margin:0;border-left:3.5px solid var(--accent);"><strong>探索仓（20%）</strong><p style="margin:6px 0 0;font-size:14px;line-height:1.72;">${renderInlineMarkdown(p.barbell_explore)}</p></div>
         </div>
 
         <div style="margin:14px 0 18px;">
@@ -949,17 +1253,17 @@
         <div class="grid-2">
           <div>
             <h3 style="font-family:var(--font-serif);color:var(--ink);">未来 30 天（止血与立基线）</h3>
-            ${allItems.filter(x => x.group === '30').map(it => `<label class="check-item ${checklistState[it.key] ? 'done' : ''}"><input type="checkbox" data-ck="${esc(it.key)}" ${checklistState[it.key] ? 'checked' : ''}/><span style="font-size:14px;">${esc(it.text)}</span></label>`).join('')}
+            ${allItems.filter(x => x.group === '30').map(it => `<label class="check-item ${checklistState[it.key] ? 'done' : ''}"><input type="checkbox" data-ck="${esc(it.key)}" ${checklistState[it.key] ? 'checked' : ''}/><span style="font-size:14px;line-height:1.68;">${renderInlineMarkdown(it.text)}</span></label>`).join('')}
           </div>
           <div>
             <h3 style="font-family:var(--font-serif);color:var(--ink);">未来 90 天（沉淀可带走资产）</h3>
-            ${allItems.filter(x => x.group === '90').map(it => `<label class="check-item ${checklistState[it.key] ? 'done' : ''}"><input type="checkbox" data-ck="${esc(it.key)}" ${checklistState[it.key] ? 'checked' : ''}/><span style="font-size:14px;">${esc(it.text)}</span></label>`).join('')}
+            ${allItems.filter(x => x.group === '90').map(it => `<label class="check-item ${checklistState[it.key] ? 'done' : ''}"><input type="checkbox" data-ck="${esc(it.key)}" ${checklistState[it.key] ? 'checked' : ''}/><span style="font-size:14px;line-height:1.68;">${renderInlineMarkdown(it.text)}</span></label>`).join('')}
           </div>
         </div>
 
         <div class="callout-box danger" style="margin-top:16px;">
           <strong>2027 避坑红线：</strong>
-          <ul style="margin:6px 0 0;padding-left:20px;">${p.avoid_traps.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+          <ul style="margin:6px 0 0;padding-left:20px;">${p.avoid_traps.map(t => `<li>${renderInlineMarkdown(t)}</li>`).join('')}</ul>
         </div>
       </div>
     `;
@@ -1010,15 +1314,20 @@
             return `
               <div class="editorial-card" style="background:var(--surface);">
                 <div class="editorial-card-title">
-                  <span>${idx + 1}. ${esc(q.question)}</span>
+                  <span>${idx + 1}. ${renderInlineMarkdown(q.question)}</span>
                   <span style="flex:none;font-size:12px;color:var(--muted);">${esc(q.topic)} · ${esc(q.difficulty)}</span>
                 </div>
                 ${q.options.map((opt, oi) => {
                   let cls = 'quiz-opt';
                   if (isDone) { if (oi === q.correct_index) cls += ' correct'; else if (oi === chosen) cls += ' wrong'; }
-                  return `<button class="${cls}" data-qid="${esc(q.id)}" data-oi="${oi}" ${isDone ? 'disabled' : ''}>${String.fromCharCode(65 + oi)}. ${esc(opt)}</button>`;
+                  return `<button class="${cls}" data-qid="${esc(q.id)}" data-oi="${oi}" ${isDone ? 'disabled' : ''}>${String.fromCharCode(65 + oi)}. ${renderInlineMarkdown(opt)}</button>`;
                 }).join('')}
-                ${isDone ? `<div class="callout-box ${chosen === q.correct_index ? '' : 'danger'}"><strong>${chosen === q.correct_index ? '回答正确' : '正确答案：' + String.fromCharCode(65 + q.correct_index)}</strong> ${tsBtn(q.timestamp)}<br/>${linkifyTimestamps(esc(q.explanation))}</div>` : ''}
+                ${isDone ? `
+                  <div class="callout-box ${chosen === q.correct_index ? '' : 'danger'}">
+                    <div style="margin-bottom:6px;"><strong>${chosen === q.correct_index ? '回答正确' : '正确答案：' + String.fromCharCode(65 + q.correct_index)}</strong> ${tsBtn(q.timestamp)}</div>
+                    ${renderRichOrInline(q.explanation)}
+                  </div>
+                ` : ''}
               </div>
             `;
           }).join('')}
@@ -1029,6 +1338,7 @@
     $$('[data-qid]').forEach(b => b.onclick = () => { quizAnswers[b.dataset.qid] = parseInt(b.dataset.oi, 10); renderQuizWb(); });
     const rb = $('#resetQuizBtn');
     if (rb) rb.onclick = () => { quizAnswers = {}; renderQuizWb(); showToast('已重置测验'); };
+    renderMermaidDiagrams();
   }
 
   function renderGlossaryWb() {
@@ -1046,9 +1356,9 @@
         <div class="grid-2" style="margin-bottom:24px;">
           ${gloss.map(g => `
             <div class="editorial-card" style="margin:0;">
-              <div class="editorial-card-title"><span>${esc(g.term)} <span class="muted" style="font-size:12px;font-weight:500;">· ${esc(g.category)}</span></span>${tsBtn(g.timestamp)}</div>
-              <p style="margin:0 0 6px;font-size:14px;">${esc(g.plain_explanation)}</p>
-              <div class="muted" style="font-size:12.5px;"><strong>会场语境：</strong>${esc(g.meeting_context)}</div>
+              <div class="editorial-card-title"><span>${renderInlineMarkdown(g.term)} <span class="muted" style="font-size:12px;font-weight:500;">· ${esc(g.category)}</span></span>${tsBtn(g.timestamp)}</div>
+              <p style="margin:0 0 6px;font-size:14px;line-height:1.72;">${renderInlineMarkdown(g.plain_explanation)}</p>
+              <div class="why-line"><strong>会场语境：</strong>${renderInlineMarkdown(g.meeting_context)}</div>
             </div>
           `).join('')}
         </div>
@@ -1057,7 +1367,7 @@
           <table>
             <thead><tr><th>ASR 原文错字</th><th>正确写法</th><th>时间戳</th><th>语境说明</th></tr></thead>
             <tbody>
-              ${asr.map(c => `<tr><td style="color:var(--rose);font-weight:600;">${esc(c.wrong)}</td><td style="color:var(--ok);font-weight:700;">${esc(c.correct)}</td><td>${tsBtn(c.timestamp)}</td><td>${esc(c.explanation)}</td></tr>`).join('')}
+              ${asr.map(c => `<tr><td style="color:var(--rose);font-weight:600;">${esc(c.wrong)}</td><td style="color:var(--ok);font-weight:700;">${esc(c.correct)}</td><td>${tsBtn(c.timestamp)}</td><td>${renderInlineMarkdown(c.explanation)}</td></tr>`).join('')}
             </tbody>
           </table>
         </div>
@@ -1066,7 +1376,7 @@
     $('#glossSearch').oninput = (e) => { glossaryQuery = e.target.value; renderGlossaryWb(); };
   }
 
-  /* ========= Transcript Modal ========= */
+  /* ========= Transcript & Chapter Unified Search Modal ========= */
   function openTranscript(targetTs = null, query = '') {
     const modal = $('#transcriptModal');
     modal.classList.add('open');
@@ -1081,6 +1391,7 @@
   function renderTranscriptList(query = '', targetTs = null) {
     if (!BUNDLE) return;
     const q = query.trim();
+    const ql = q.toLowerCase();
     const blocks = BUNDLE.transcript;
     let targetIdx = -1;
     if (targetTs) {
@@ -1088,19 +1399,45 @@
       let best = Infinity;
       blocks.forEach((b, i) => { const d = Math.abs(tsToSec(b.ts) - targetSec); if (d < best) { best = d; targetIdx = i; } });
     }
-    const filtered = q ? blocks.map((b, i) => ({ ...b, i })).filter(b => b.text.toLowerCase().includes(q.toLowerCase()) || b.ts.includes(q)) : blocks.map((b, i) => ({ ...b, i }));
-    $('#transcriptSearchCount').textContent = `${filtered.length} / ${blocks.length} 段`;
+    const chHits = q ? CHAPTERS.map((c, idx) => ({ c, idx })).filter(({ c }) => {
+      const hay = `${c.title} ${c.excerpt} ${c.hook} ${c.groupLabel} ${c.md || ''} ${c.data ? JSON.stringify(c.data) : ''}`.toLowerCase();
+      return hay.includes(ql);
+    }).slice(0, 6) : [];
+
+    const filtered = q ? blocks.map((b, i) => ({ ...b, i })).filter(b => b.text.toLowerCase().includes(ql) || b.ts.includes(q)) : blocks.map((b, i) => ({ ...b, i }));
+    $('#transcriptSearchCount').textContent = q
+      ? `${chHits.length} 篇长文 · ${filtered.length} / ${blocks.length} 段原声`
+      : `${filtered.length} / ${blocks.length} 段`;
     const hl = (txt) => {
       const safe = esc(txt);
       if (!q) return safe;
       return safe.replace(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'), '<mark>$1</mark>');
     };
-    $('#transcriptList').innerHTML = filtered.map(b => `
+
+    const chHtml = chHits.length ? `
+      <div class="search-group-label">命中精读长文（点击直达）</div>
+      ${chHits.map(({ c, idx }) => `
+        <button type="button" class="search-ch-hit" data-modal-chapter="${idx}">
+          <div class="search-ch-hit-title">${c.num} · ${hl(c.title)}</div>
+          <div class="search-ch-hit-sub">${esc(c.groupLabel)} · ${esc(c.timeRange)}</div>
+        </button>
+      `).join('')}
+      <div class="search-group-label" style="margin-top:14px;">命中会议原声逐字稿（${filtered.length} 段）</div>
+    ` : '';
+
+    $('#transcriptList').innerHTML = chHtml + filtered.map(b => `
       <div class="tx-row ${b.i === targetIdx ? 'highlight' : ''}" id="tx-row-${b.i}">
         <div class="tx-ts">⏱ [${esc(b.ts)}]</div>
         <div class="tx-text">${hl(b.text)}</div>
       </div>
     `).join('');
+
+    $$('[data-modal-chapter]').forEach(btn => btn.onclick = () => {
+      activeChapterIdx = parseInt(btn.dataset.modalChapter, 10);
+      closeTranscript();
+      setView('reader', true);
+    });
+
     if (targetIdx >= 0) requestAnimationFrame(() => $(`#tx-row-${targetIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   }
 
@@ -1121,6 +1458,11 @@
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('zm2027_theme_v2', theme);
     $$('[data-set-theme]').forEach(b => b.classList.toggle('active', b.dataset.setTheme === theme));
+    const metaTheme = $('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0C0F14' : theme === 'sepia' ? '#F5EFE2' : '#FAF9F6');
+    }
+    renderMermaidDiagrams(true);
   }
 
   function initEvents() {
