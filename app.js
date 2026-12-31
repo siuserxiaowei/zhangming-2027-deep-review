@@ -55,6 +55,7 @@
 
   /* ========= Bespoke Editorial Slide Cover SVG Generator ========= */
   const COVER_THEMES = [
+    ['#0B1120', '#1D4ED8', '#F59E0B', '7 大模型 · 28 Agent 终极共识'],
     ['#0F172A', '#1E3A8A', '#F97316', '九字锚点 · 慢变量'],
     ['#0C1E35', '#0F766E', '#38BDF8', '本质 = 模型 × 动力机制'],
     ['#18181B', '#312E81', '#F59E0B', 'R1 本土 · R2 解耦'],
@@ -69,7 +70,12 @@
     ['#111827', '#3730A3', '#34D399', '斯多葛角色 · 借势破局'],
     ['#0F172A', '#155E75', '#FB923C', '银发硬件 · 家庭端资产'],
     ['#1E1B4B', '#9A3412', '#FDE047', 'Claude Opus 5.5 独家纠偏'],
-    ['#064E3B', '#1E3A8A', '#34D399', 'Codex 7案矩阵 × 反共识']
+    ['#064E3B', '#1E3A8A', '#34D399', 'Codex 7案矩阵 × 反共识'],
+    ['#0F172A', '#0C4A6E', '#38BDF8', 'DeepSeek Amdahl × 双栈套利'],
+    ['#270E18', '#991B1B', '#FCA5A5', 'GPT-6.3 XHigh 红队压测'],
+    ['#14261C', '#166534', '#FBBF24', 'GPT-6.2-Sol 配套与风控'],
+    ['#1E1B4B', '#4C1D95', '#A78BFA', 'Hydrogen 4步SOP × PBL'],
+    ['#1C1917', '#0F766E', '#5EEAD4', 'Helium 12处遗珠 × 思想谱系']
   ];
 
   function makeCoverSvg(idx, kicker, headline, subline) {
@@ -239,8 +245,25 @@
     return { points, marginal, threshold, label, end: X, change: X / 100 - 1 };
   }
 
-  /* ========= Build 15 Unified Editorial Chapters ========= */
+  /* ========= Build 21 Unified Editorial Chapters (00 Meta + 13 Sections + 7 Frontier Models) ========= */
   function buildChapters() {
+    const fr = BUNDLE.frontier_reviews;
+
+    const ch00 = {
+      num: '00',
+      id: 'COUNCIL_META',
+      group: 'synthesis',
+      groupLabel: '终极元综合 · 7 大模型 / 28 Agent 会审总编',
+      timeRange: '全场 00:00–02:28',
+      readMin: '15 分钟',
+      badge: '置顶必读 · 联合勘误',
+      title: '七大顶尖模型共识铁律矩阵、5 场视角交锋与 2027 十个行动开关',
+      excerpt: '没参会先看这篇！Claude Opus 5.5 总编统合 7 大模型近 74 万字节研究：提炼 7 条全模型共识铁律、5 场硬核视角辩论裁决表、10 个立刻能用的行动开关，并附跨模型联合勘误表。',
+      hook: '7 条铁律 · 5 场交锋 · 10 开关',
+      type: 'markdown',
+      md: fr.council_meta_md
+    };
+
     const secs = BUNDLE.sections.map((s, idx) => ({
       num: String(idx + 1).padStart(2, '0'),
       id: s.agent_id,
@@ -256,36 +279,73 @@
       data: s
     }));
 
-    const ch14 = {
-      num: '14',
-      id: 'OPUS',
-      group: 'synthesis',
-      groupLabel: '跨模型深评 · Claude Opus 5.5 (High)',
-      timeRange: '全场 00:00–02:28',
-      readMin: '12 分钟',
-      badge: '5 大误读纠偏',
-      title: '系统论底层闭环、5 大摘要误读纠偏与 1 页纸行动决策树',
-      excerpt: '自动摘要把教授反讽质疑的“AI让你做不擅长的事”写成了主张！Claude Opus 5.5 逐句核验原声，重构 5 条因果链与 4 大跨界批判。',
-      hook: '5 大误读纠偏 · 1 页决策树',
-      type: 'markdown',
-      md: BUNDLE.frontier_reviews.claude_opus_md
-    };
+    const modelSpecials = [
+      {
+        num: '14', id: 'OPUS', group: 'synthesis',
+        groupLabel: '模型专论 01 · Claude Opus 5.5 (High)',
+        timeRange: '全场 00:00–02:28', readMin: '12 分钟', badge: '5 大误读纠偏',
+        title: '系统论底层闭环、5 大摘要误读纠偏与 1 页纸行动决策树',
+        excerpt: '自动摘要把教授反讽质疑的“AI让你做不擅长的事”写成了主张！Claude Opus 5.5 逐句核验原声，重构 5 条因果链与 4 大跨界批判。',
+        hook: '5 大误读纠偏 · 1 页决策树',
+        type: 'markdown', md: fr.claude_opus_md
+      },
+      {
+        num: '15', id: 'CODEX_ASTRA', group: 'synthesis',
+        groupLabel: '模型专论 02 · Codex GPT-6.3-Astra (High) × A15/A16',
+        timeRange: '全场 + 7 大答疑', readMin: '14 分钟', badge: '7 案矩阵 · 24 金句',
+        title: '7 大真实答疑诊断矩阵、10 大反共识洞见与 24 条高光金句',
+        excerpt: '严格区分教授原话与主持人补充的 7 案矩阵、10 条打破常规的反共识洞见、24 句值得抄录的原话金句与 A20 批判性盲区。',
+        hook: '7 案诊断 · 24 条原话金句',
+        type: 'synthesis_combo'
+      },
+      {
+        num: '16', id: 'DEEPSEEK', group: 'synthesis',
+        groupLabel: '模型专论 03 · DeepSeek V4.1 Flash',
+        timeRange: '11:50–55:46 深挖', readMin: '18 分钟', badge: '77KB 硬核形式化',
+        title: '系统动力学数学形式化、真伪飞轮辨析与国产/开源双栈套利',
+        excerpt: '用 Amdahl 定律与 TOC 重构“模型×动力机制”公式；直面“DeepSeek 出海有去无回”论断，区分现金飞轮与开源标准飞轮，给出双栈合规套利路径。',
+        hook: 'Amdahl 定律 · 双栈套利',
+        type: 'markdown', md: fr.deepseek_md
+      },
+      {
+        num: '17', id: 'GPT63_REDTEAM', group: 'synthesis',
+        groupLabel: '模型专论 04 · Codex GPT-6.3-Astra (XHigh)',
+        timeRange: '52 处时间戳核验', readMin: '13 分钟', badge: '红队压测 · 事实核查',
+        title: '全球红队压力测试：向 6 大核心命题发难与海外一手案例核查',
+        excerpt: '交叉查证 Elad Gil 原文、马斯克回复、The Cut（John 25万实为年收入）与 Sancar 51.4万多合伙人营收口径，提出 5 条硬核赔率铁律。',
+        hook: '6 大红队拷问 · 一手核查',
+        type: 'markdown', md: fr.gpt63_redteam_md
+      },
+      {
+        num: '18', id: 'GPT62_SOL', group: 'synthesis',
+        groupLabel: '模型专论 05 · Codex GPT-6.2-Sol (High)',
+        timeRange: '46 处时间戳核验', readMin: '14 分钟', badge: '民企配套 · 现金流红线',
+        title: '中国两套系统民企配套清单、90 天分布式出海与银发硬件过滤表',
+        excerpt: '给中小企与小团队的实操风控手册：系统一配套垫资/账期死穴算例、传统制造为何“培训优于重 FDE”、以及银发 AI 硬件 5 项真伪刚需硬指标。',
+        hook: '账期红线 · 5 项刚需指标',
+        type: 'markdown', md: fr.gpt62_sol_md
+      },
+      {
+        num: '19', id: 'HYDROGEN', group: 'synthesis',
+        groupLabel: '模型专论 06 · Gemini 4 Hydrogen (High)',
+        timeRange: '57:29–02:03:00', readMin: '14 分钟', badge: '4 步 SOP · 4 周课表',
+        title: '从线性卖时间到资产累积：4 步工程 SOP、4 周 PBL 课表与斯多葛工具箱',
+        excerpt: '把“资产三问”落地为 4 步可照抄工程 SOP（标准化→规则抽取→工具封装→关系沉淀），附 AI 第 2→4 层 4 周 PBL 自修课表与 5 分钟情绪中断法。',
+        hook: '4 步资产 SOP · 4 周 PBL',
+        type: 'markdown', md: fr.hydrogen_sop_md
+      },
+      {
+        num: '20', id: 'HELIUM', group: 'synthesis',
+        groupLabel: '模型专论 07 · Gemini Helium (High)',
+        timeRange: '全场 3.7 万字精扫', readMin: '18 分钟', badge: '60KB · 12 处遗珠',
+        title: '逐字稿被忽略的 12 处隐性“遗珠”、全场思想家谱系与现场氛围还原',
+        excerpt: '深挖摘要漏掉的 12 处金矿（哈肯协同学、iThink 绘图局限、2008年多伦多大学女生 PBL、MIT 65年教改、短问答三案例），还原张教授/Punk/蜗牛现场交锋。',
+        hook: '12 处遗珠 · 思想家谱系',
+        type: 'markdown', md: fr.helium_gems_md
+      }
+    ];
 
-    const ch15 = {
-      num: '15',
-      id: 'CODEX',
-      group: 'synthesis',
-      groupLabel: '跨模型深评 · Codex GPT-6.3-Astra × A15/A16',
-      timeRange: '全场 + 7 大答疑',
-      readMin: '14 分钟',
-      badge: '7 案矩阵 · 10 反共识',
-      title: '7 大真实答疑诊断矩阵、10 大反共识洞见与 24 条高光金句',
-      excerpt: '穿透 3.7 万字实录的第一性思考：严格区分教授与主持人建议的 7 案矩阵、10 条打破常规的反共识洞见与 24 句值得抄录的原话金句。',
-      hook: '7 案诊断 · 24 条原话金句',
-      type: 'synthesis_combo'
-    };
-
-    CHAPTERS = [...secs, ch14, ch15];
+    CHAPTERS = [ch00, ...secs, ...modelSpecials];
   }
 
   /* ========= View 1: Visual Catalog ========= */
@@ -439,7 +499,7 @@
     $('#view-reader').innerHTML = `
       <div class="reader-layout">
         <aside class="reader-toc">
-          <div class="toc-heading">全部 15 篇手记目录</div>
+          <div class="toc-heading">全部 21 篇手记目录</div>
           ${CHAPTERS.map((c, idx) => `
             <button class="toc-item ${idx === activeChapterIdx ? 'active' : ''}" data-open-chapter="${idx}">
               <span class="toc-num">${c.num}</span>
